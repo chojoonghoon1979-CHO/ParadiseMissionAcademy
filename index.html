@@ -1458,6 +1458,7 @@
                     <td>
                       ${canManageRoster
                         ? `<select style="min-width:110px;" onchange="updateStudentGrade(${idx}, this.value)">
+                            ${!s.level ? `<option value="" selected>-- Select Grade --</option>` : ''}
                             ${allGrades.map(g => `<option value="${g.replace(/"/g, '&quot;')}" ${normalizeGradeKey(g)===normalizeGradeKey(s.level)?'selected':''}>${g}</option>`).join('')}
                            </select>`
                         : s.level}
@@ -2936,7 +2937,7 @@
                     <td><span class="badge ${st.role==='Teacher'?'badge-blue':'badge-green'}">${st.role === 'Teacher' ? 'Teacher' : 'Staff'}</span></td>
                     <td>
                       <input type="text"
-                        value="${escapeHtml(displayTitle)}"
+                        value="${String(displayTitle || '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}"
                         placeholder="${st.role === 'Teacher' ? 'e.g. Grade 1 Adviser' : 'e.g. Cashier, Vice Principal'}"
                         onchange="setStaffRoleTitle(${st.id}, this.value)"
                         style="width:150px; padding:4px 8px; font-size:12px; border:1px solid var(--border); border-radius:6px;" />
@@ -3184,7 +3185,7 @@
               <tbody>
                 ${gradeSections.map((g, gi) => `
                   <tr>
-                    <td><strong>${g.grade}</strong></td>
+                    <td><strong>${g.grade}</strong>${canEdit ? ` <button type="button" onclick="renameGrade(${gi})" title="Rename Grade" style="background:none; border:none; cursor:pointer; font-size:0.85rem;">✏️</button>` : ''}</td>
                     <td>
                       <div style="display:flex; flex-direction:column; gap:10px;">
                         ${g.sections.map((sec, si) => {
@@ -3194,7 +3195,7 @@
                             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#f8fafc; padding:8px 10px; border-radius:8px; border:1px solid var(--border);">
                               <span class="badge badge-blue">
                                 ${sec}
-                                ${canEdit ? `<button onclick="removeSection(${gi}, ${si})" style="background:none; border:none; color:inherit; cursor:pointer; margin-left:4px; font-weight:bold;">×</button>` : ''}
+                                ${canEdit ? `<button type="button" onclick="renameSection(${gi}, ${si})" title="Rename Section" style="background:none; border:none; color:inherit; cursor:pointer; margin-left:4px; font-size:0.75rem;">✏️</button><button type="button" onclick="removeSection(${gi}, ${si})" title="Delete Section" style="background:none; border:none; color:inherit; cursor:pointer; margin-left:2px; font-weight:bold;">×</button>` : ''}
                               </span>
                               ${canEdit ? `
                                 <label style="font-size:12px; color:#475569; font-weight:600;">Lead Teacher:
@@ -3348,17 +3349,93 @@
       render();
     }
 
+    function renameGrade(gi) {
+      const g = gradeSections[gi];
+      if (!g) return;
+      const oldGrade = g.grade;
+      const newGrade = (prompt('Enter new Grade Level name:', oldGrade) || '').trim();
+      if (!newGrade || newGrade === oldGrade) return;
+      const oldKey = normalizeGradeKey(oldGrade);
+      const newKey = normalizeGradeKey(newGrade);
+      if (oldKey !== newKey && gradeSections.some((item, idx) => idx !== gi && normalizeGradeKey(item.grade) === newKey)) {
+        return alert(`"${newGrade}" already exists.`);
+      }
+      g.grade = newGrade;
+      const pa = parentAccessByGrade.find(p => normalizeGradeKey(p.grade) === oldKey);
+      if (pa) pa.grade = newGrade;
+      (g.sections || []).forEach(sec => {
+        const oldCk = `${oldGrade} - ${sec}`;
+        const newCk = `${newGrade} - ${sec}`;
+        if (classTeacherAssignments[oldCk]) {
+          classTeacherAssignments[newCk] = classTeacherAssignments[oldCk];
+          delete classTeacherAssignments[oldCk];
+        }
+      });
+      students.forEach(s => {
+        if (normalizeGradeKey(s.level) === oldKey) s.level = newGrade;
+      });
+      dedupeGradeSections();
+      render();
+    }
+
+    function renameSection(gi, si) {
+      const g = gradeSections[gi];
+      if (!g || !g.sections || !g.sections[si]) return;
+      const oldSec = g.sections[si];
+      const newSec = (prompt(`Enter new Section name for ${g.grade}:`, oldSec) || '').trim();
+      if (!newSec || newSec === oldSec) return;
+      if (g.sections.some((x, idx) => idx !== si && x.toLowerCase() === newSec.toLowerCase())) {
+        return alert(`Section "${newSec}" already exists in ${g.grade}.`);
+      }
+      g.sections[si] = newSec;
+      const oldCk = `${g.grade} - ${oldSec}`;
+      const newCk = `${g.grade} - ${newSec}`;
+      if (classTeacherAssignments[oldCk]) {
+        classTeacherAssignments[newCk] = classTeacherAssignments[oldCk];
+        delete classTeacherAssignments[oldCk];
+      }
+      const gKey = normalizeGradeKey(g.grade);
+      students.forEach(s => {
+        if (normalizeGradeKey(s.level) === gKey && (s.section || '').trim().toLowerCase() === oldSec.toLowerCase()) {
+          s.section = newSec;
+        }
+      });
+      render();
+    }
+
     function removeSection(gi, si) {
-      gradeSections[gi].sections.splice(si, 1);
-      if (gradeSections[gi].sections.length === 0) removeGrade(gi);
+      const g = gradeSections[gi];
+      if (!g) return;
+      const removedSec = g.sections.splice(si, 1)[0];
+      if (removedSec) {
+        delete classTeacherAssignments[`${g.grade} - ${removedSec}`];
+        const gKey = normalizeGradeKey(g.grade);
+        const fallbackSec = g.sections[0] || '';
+        students.forEach(s => {
+          if (normalizeGradeKey(s.level) === gKey && (s.section || '').trim().toLowerCase() === removedSec.toLowerCase()) {
+            s.section = fallbackSec;
+          }
+        });
+      }
+      if (g.sections.length === 0) removeGrade(gi);
       else render();
     }
 
     function removeGrade(gi) {
       const removed = gradeSections.splice(gi, 1)[0];
       if (removed) {
-        const idx = parentAccessByGrade.findIndex(p => p.grade === removed.grade);
+        const gKey = normalizeGradeKey(removed.grade);
+        const idx = parentAccessByGrade.findIndex(p => normalizeGradeKey(p.grade) === gKey);
         if (idx !== -1) parentAccessByGrade.splice(idx, 1);
+        (removed.sections || []).forEach(sec => {
+          delete classTeacherAssignments[`${removed.grade} - ${sec}`];
+        });
+        students.forEach(s => {
+          if (normalizeGradeKey(s.level) === gKey) {
+            s.level = '';
+            s.section = '';
+          }
+        });
       }
       render();
     }
