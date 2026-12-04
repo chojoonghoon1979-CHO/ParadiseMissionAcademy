@@ -2771,7 +2771,7 @@
 
     function renderAccess() {
       const classOptions = getAllClassOptions();
-      const canManageCoAdmins = isPrimaryAdmin();
+      const canManageCoAdmins = isAuthenticated && currentRole === 'admin';
       const canAddMoreCoAdmin = coAdmins.length < MAX_CO_ADMINS;
       const eligibleCoAdminStaff = staffBiodata.filter(st => {
         const phoneNorm = normalizePhone(st.contact);
@@ -2789,8 +2789,8 @@
           </div>
           <div class="notice" style="margin-bottom:14px;">
             ${canManageCoAdmins
-              ? `🔑 As the Primary Admin (Supabase Login), you can assign up to <strong>${MAX_CO_ADMINS} Co-Admins</strong> from people already registered in <strong>Teacher &amp; Staff Biodata</strong>. Co-Admins sign in with their <strong>Phone Number (Login ID) + Password</strong>.`
-              : `🔒 Only the <strong>Primary Admin (Supabase Email Login)</strong> can register, edit, or delete Co-Admin accounts.`}
+              ? `🔑 As a <strong>Primary Admin or Co-Admin</strong>, you can assign up to <strong>${MAX_CO_ADMINS} Co-Admins</strong> from people already registered in <strong>Teacher &amp; Staff Biodata</strong>, edit titles, and manage accounts. Co-Admins sign in with their <strong>Phone Number (Login ID) + Password</strong>.`
+              : `🔒 Only <strong>Primary Admin or Co-Admin</strong> can register, edit, or delete Co-Admin accounts.`}
           </div>
           ${canManageCoAdmins ? (canAddMoreCoAdmin ? (eligibleCoAdminStaff.length ? `
             <div class="form-row" style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid var(--border); flex-wrap:wrap;">
@@ -2827,7 +2827,10 @@
                         ? `<code style="background:#fef3c7; color:#92400e; padding:3px 7px; border-radius:6px; font-weight:700;">${ca.password}</code>`
                         : `<span style="color:var(--muted);">••••••••</span>`}
                     </td>
-                    <td>${ca.note || '-'}</td>
+                    <td>
+                      ${ca.note || '-'}
+                      ${canManageCoAdmins ? `<button class="btn btn-sm btn-outline" style="margin-left:6px; padding:2px 6px;" onclick="editCoAdminTitle(${idx})">✏️ Edit</button>` : ''}
+                    </td>
                     ${canManageCoAdmins ? `
                       <td style="white-space:nowrap;">
                         <button class="btn btn-sm btn-outline" onclick="copyCoAdminCredential(${idx})">📋 Copy</button>
@@ -2925,7 +2928,7 @@
     }
 
     function addCoAdmin() {
-      if (!isPrimaryAdmin()) return alert('Only the Primary Admin (Supabase Login) can register Co-Admins.');
+      if (!(isAuthenticated && currentRole === 'admin')) return alert('Only Primary Admin or Co-Admin can register Co-Admins.');
       if (coAdmins.length >= MAX_CO_ADMINS) return alert(`You can register up to ${MAX_CO_ADMINS} Co-Admins.`);
       const selectEl = document.getElementById('coAdminStaffSelect');
       const staffId = Number(selectEl ? selectEl.value : 0);
@@ -2955,7 +2958,7 @@
     }
 
     function resetCoAdminPassword(idx) {
-      if (!isPrimaryAdmin()) return alert('Only the Primary Admin can change passwords.');
+      if (!(isAuthenticated && currentRole === 'admin')) return alert('Only Primary Admin or Co-Admin can change passwords.');
       const ca = coAdmins[idx];
       if (!ca) return;
       const newPw = generateParentPassword();
@@ -2966,7 +2969,7 @@
     }
 
     function changeCoAdminPassword(idx) {
-      if (!isPrimaryAdmin()) return alert('Only the Primary Admin can change passwords.');
+      if (!(isAuthenticated && currentRole === 'admin')) return alert('Only Primary Admin or Co-Admin can change passwords.');
       const ca = coAdmins[idx];
       if (!ca) return;
       const newPw = prompt(`Enter a new password (${ca.name} · ${ca.phone}):`, ca.password || '');
@@ -2980,7 +2983,7 @@
     }
 
     function copyCoAdminCredential(idx) {
-      if (!isPrimaryAdmin()) return;
+      if (!(isAuthenticated && currentRole === 'admin')) return;
       const ca = coAdmins[idx];
       if (!ca || !ca.password) return;
       const text = `[Paradise Mission Academy - Co-Admin]\nName: ${ca.name}\nLogin ID (Phone): ${ca.phone}\nPassword: ${ca.password}`;
@@ -2991,8 +2994,18 @@
       }
     }
 
+    function editCoAdminTitle(idx) {
+      if (!(isAuthenticated && currentRole === 'admin')) return alert('Only Primary Admin or Co-Admin can edit titles.');
+      const ca = coAdmins[idx];
+      if (!ca) return;
+      const newTitle = prompt(`Enter Title / Note for ${ca.name}:`, ca.note || '');
+      if (newTitle === null) return;
+      ca.note = newTitle.trim();
+      render();
+    }
+
     function removeCoAdmin(idx) {
-      if (!isPrimaryAdmin()) return alert('Only the Primary Admin can delete accounts.');
+      if (!(isAuthenticated && currentRole === 'admin')) return alert('Only Primary Admin or Co-Admin can delete accounts.');
       const ca = coAdmins[idx];
       if (!ca) return;
       if (!confirm(`Are you sure you want to delete Co-Admin "${ca.name}" (${ca.phone})?`)) return;
