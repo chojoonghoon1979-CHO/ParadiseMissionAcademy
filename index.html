@@ -2769,6 +2769,36 @@
       return list;
     }
 
+    let accessStaffFilter = 'All';
+
+    function getStaffPermissions(st) {
+      if (!st.permissions) {
+        st.permissions = st.role === 'Teacher'
+          ? { calendar: true, attendance: true, grades: true, biodata: true, bills: false, finance: false, access: false }
+          : { calendar: true, attendance: false, grades: false, biodata: true, bills: true, finance: false, access: false };
+      }
+      return st.permissions;
+    }
+
+    function setStaffPermission(staffId, key, val) {
+      const st = staffBiodata.find(item => item.id === staffId);
+      if (!st) return;
+      const perms = getStaffPermissions(st);
+      perms[key] = !!val;
+      scheduleSave();
+    }
+
+    function setStaffAssignedClass(staffId, classVal) {
+      const st = staffBiodata.find(item => item.id === staffId);
+      if (!st) return;
+      st.assignedClass = classVal;
+      if (currentPhoneSession && currentPhoneSession.name === st.name) {
+        teacherAssignedClass = classVal;
+      }
+      scheduleSave();
+      render();
+    }
+
     function renderAccess() {
       const classOptions = getAllClassOptions();
       const canManageCoAdmins = isAuthenticated && currentRole === 'admin';
@@ -2781,6 +2811,16 @@
           normalizePhone(ca.phone) === phoneNorm
         );
       });
+      const nonCoAdminStaff = staffBiodata.filter(st => {
+        const phoneNorm = normalizePhone(st.contact);
+        return !coAdmins.some(ca =>
+          (ca.staffId && ca.staffId === st.id) ||
+          (phoneNorm && normalizePhone(ca.phone) === phoneNorm)
+        );
+      });
+      const filteredNonCoAdminStaff = accessStaffFilter === 'All'
+        ? nonCoAdminStaff
+        : nonCoAdminStaff.filter(st => (accessStaffFilter === 'Teacher' ? st.role === 'Teacher' : st.role !== 'Teacher'));
       return `
         <div class="card" style="margin-bottom:20px;">
           <div class="card-header">
@@ -2847,15 +2887,21 @@
         </div>
 
         <div class="card" style="margin-bottom:20px;">
-          <div class="card-header">
-            <div class="card-title">🔐 Access Control — Staff (Vice Admin, Teachers & Cashier)</div>
-            <span class="badge badge-red">Admin Only</span>
+          <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+            <div class="card-title">🔐 Access Control — Teachers &amp; Staff (Excluding Co-Admins)</div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm ${accessStaffFilter==='All'?'':'btn-outline'}" onclick="accessStaffFilter='All'; render();">All (${nonCoAdminStaff.length})</button>
+              <button class="btn btn-sm ${accessStaffFilter==='Teacher'?'':'btn-outline'}" onclick="accessStaffFilter='Teacher'; render();">Teacher (${nonCoAdminStaff.filter(s=>s.role==='Teacher').length})</button>
+              <button class="btn btn-sm ${accessStaffFilter==='Staff'?'':'btn-outline'}" onclick="accessStaffFilter='Staff'; render();">Staff (${nonCoAdminStaff.filter(s=>s.role!=='Teacher').length})</button>
+              <span class="badge badge-red">Admin Only</span>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Staff Account</th>
+                  <th>Name</th>
+                  <th>Role</th>
                   <th>Assigned Class</th>
                   <th>Calendar</th>
                   <th>Attendance</th>
@@ -2867,21 +2913,28 @@
                 </tr>
               </thead>
               <tbody>
-                ${staffAccessRules.map((r, i) => `
+                ${filteredNonCoAdminStaff.length ? filteredNonCoAdminStaff.map(st => {
+                  const perms = getStaffPermissions(st);
+                  const assignedCls = st.assignedClass || findTeacherAssignedClass(st.name) || classOptions[0] || '';
+                  return `
                   <tr>
-                    <td><strong>${r.role}</strong> <span class="badge ${r.type==='Teacher'?'badge-blue':'badge-green'}">${r.type}</span></td>
                     <td>
-                      ${r.type === 'Teacher' ? `
-                        <select onchange="teacherAssignedClass=this.value; render();">
-                          ${classOptions.map(c => `<option value="${c}" ${teacherAssignedClass===c?'selected':''}>${c}</option>`).join('')}
+                      <strong>${st.name}</strong>
+                      ${st.contact ? `<div style="font-size:11px; color:var(--muted);">${st.contact}</div>` : ''}
+                    </td>
+                    <td><span class="badge ${st.role==='Teacher'?'badge-blue':'badge-green'}">${st.role === 'Teacher' ? 'Teacher' : 'Staff'}</span></td>
+                    <td>
+                      ${st.role === 'Teacher' ? `
+                        <select onchange="setStaffAssignedClass(${st.id}, this.value)">
+                          ${classOptions.map(c => `<option value="${c}" ${assignedCls===c?'selected':''}>${c}</option>`).join('')}
                         </select>
                       ` : '<span style="color:#888;">All Classes</span>'}
                     </td>
                     ${['calendar','attendance','grades','biodata','bills','finance','access'].map(k => `
-                      <td><input type="checkbox" ${r[k]?'checked':''} onchange="staffAccessRules[${i}]['${k}']=this.checked; scheduleSave();" /></td>
+                      <td><input type="checkbox" ${perms[k]?'checked':''} onchange="setStaffPermission(${st.id}, '${k}', this.checked)" /></td>
                     `).join('')}
-                  </tr>
-                `).join('')}
+                  </tr>`;
+                }).join('') : `<tr><td colspan="10" style="text-align:center; color:var(--muted);">No ${accessStaffFilter === 'All' ? 'teachers or staff' : accessStaffFilter.toLowerCase()} found outside Co-Admin accounts.</td></tr>`}
               </tbody>
             </table>
           </div>
