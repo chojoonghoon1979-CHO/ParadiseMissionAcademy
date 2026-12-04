@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#1e40af" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="PMA Portal" />
@@ -46,11 +47,12 @@
     .role-btn.active { background: #fff; color: var(--primary); border-color: #fff; }
 
     /* Layout */
-    .container { max-width: 1200px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 230px 1fr; gap: 20px; }
+    .container { width: 100%; max-width: 100%; margin: 16px 0; padding: 0 16px; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; }
     @media (max-width: 820px) { .container { grid-template-columns: 1fr; } }
 
     /* Sidebar */
-    .sidebar { background: var(--card); border-radius: 12px; padding: 12px; border: 1px solid var(--border); height: fit-content; }
+    .sidebar { background: var(--card); border-radius: 12px; padding: 12px; border: 1px solid var(--border); height: fit-content; position: sticky; top: 16px; }
+    @media (max-width: 820px) { .sidebar { position: static; } }
     .nav-item {
       display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
       padding: 10px 14px; border: none; background: transparent; border-radius: 8px;
@@ -61,8 +63,8 @@
     .nav-item.hidden { display: none; }
 
     /* Main Content */
-    .main { display: flex; flex-direction: column; gap: 16px; }
-    .card { background: var(--card); border-radius: 12px; padding: 20px; border: 1px solid var(--border); }
+    .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .card { background: var(--card); border-radius: 12px; padding: 20px; border: 1px solid var(--border); min-width: 0; max-width: 100%; }
     .card-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
     .card-title { font-size: 1.15rem; font-weight: 700; }
     .badge { padding: 3px 10px; border-radius: 12px; font-size: 0.78rem; font-weight: 600; display: inline-block; }
@@ -78,10 +80,14 @@
     .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
 
     /* Table */
-    .table-wrap { overflow-x: auto; }
+    .table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
+    .table-wrap::-webkit-scrollbar { height: 10px; }
+    .table-wrap::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 6px; }
+    .table-wrap::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 6px; }
+    .table-wrap::-webkit-scrollbar-thumb:hover { background: #64748b; }
     table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
     th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
-    th { background: #f8fafc; color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; }
+    th { background: #f8fafc; color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; white-space: nowrap; }
 
     /* Controls */
     .btn {
@@ -390,6 +396,7 @@
       replaceArrInPlace(gradeSections, bucket.gradeSections || []);
       replaceArrInPlace(parentAccessByGrade, bucket.parentAccessByGrade || []);
       replaceObjInPlace(classTeacherAssignments, bucket.classTeacherAssignments || {});
+      dedupeGradeSections();
       if (students.length > 0) {
         if (!students.some(s => s.id === attStudentId)) attStudentId = students[0].id;
         if (!students.some(s => s.id === selectedParentChildId)) selectedParentChildId = students[0].id;
@@ -1193,19 +1200,155 @@
       scheduleSave();
     }
 
+    function normalizeGradeKey(val) {
+      const s = (val || '').toString().trim().replace(/\s+/g, ' ');
+      if (!s) return '';
+      const gm = s.match(/^(?:grade|gr\.?|g)?\s*(\d+)$/i);
+      if (gm) return `grade ${parseInt(gm[1], 10)}`;
+      const km = s.match(/^(?:kinder|kindergarten|k)\s*(\d*)$/i);
+      if (km) return km[1] ? `kinder ${parseInt(km[1], 10)}` : 'kinder';
+      return s.toLowerCase();
+    }
+
+    function gradeSortOrder(label) {
+      const k = normalizeGradeKey(label);
+      if (k === 'nursery' || k === 'pre-k' || k === 'prek') return -10;
+      if (k === 'kinder') return 0;
+      const km = k.match(/^kinder\s*(\d+)$/);
+      if (km) return parseInt(km[1], 10) * 0.1;
+      const gm = k.match(/^grade\s*(\d+)$/);
+      if (gm) return parseInt(gm[1], 10);
+      return 999;
+    }
+
+    function sortGradesList(list) {
+      return [...list].sort((a, b) => {
+        const oa = gradeSortOrder(a);
+        const ob = gradeSortOrder(b);
+        if (oa !== ob) return oa - ob;
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+      });
+    }
+
+    function dedupeGradeSections() {
+      const byKey = new Map();
+      gradeSections.forEach(g => {
+        const rawLabel = (g && g.grade ? g.grade : '').toString().trim().replace(/\s+/g, ' ');
+        const key = normalizeGradeKey(rawLabel);
+        if (!key) return;
+        const secs = Array.isArray(g.sections) ? g.sections : [];
+        if (!byKey.has(key)) {
+          byKey.set(key, { grade: rawLabel, sections: [] });
+        } else {
+          const entry = byKey.get(key);
+          // Prefer a canonical label like "Grade 4" over "4" or "grade4"
+          if (/^Grade\s+\d+$/i.test(rawLabel) && !/^Grade\s+\d+$/i.test(entry.grade)) {
+            entry.grade = rawLabel;
+          }
+        }
+        const entry = byKey.get(key);
+        secs.forEach(sec => {
+          const sClean = (sec || '').toString().trim();
+          if (sClean && !entry.sections.some(x => x.toLowerCase() === sClean.toLowerCase())) {
+            entry.sections.push(sClean);
+          }
+        });
+      });
+      const merged = sortGradesList([...byKey.keys()].map(k => byKey.get(k).grade)).map(label => {
+        return byKey.get(normalizeGradeKey(label));
+      });
+      gradeSections.length = 0;
+      gradeSections.push(...merged);
+
+      // Align students' level label to the canonical gradeSections label if matched
+      students.forEach(s => {
+        const key = normalizeGradeKey(s.level);
+        if (key && byKey.has(key)) {
+          s.level = byKey.get(key).grade;
+        }
+      });
+
+      // Dedupe parentAccessByGrade by normalized key
+      const pMap = new Map();
+      parentAccessByGrade.forEach(p => {
+        const key = normalizeGradeKey(p && p.grade);
+        if (!key) return;
+        const canonical = byKey.has(key) ? byKey.get(key).grade : (p.grade || '').trim();
+        if (!pMap.has(key)) {
+          pMap.set(key, { ...p, grade: canonical });
+        }
+      });
+      parentAccessByGrade.length = 0;
+      parentAccessByGrade.push(...pMap.values());
+    }
+
+    function getUniqueGrades() {
+      const map = new Map();
+      gradeSections.forEach(g => {
+        const label = (g.grade || '').trim();
+        const key = normalizeGradeKey(label);
+        if (key && !map.has(key)) map.set(key, label);
+      });
+      students.forEach(s => {
+        const label = (s.level || '').trim();
+        const key = normalizeGradeKey(label);
+        if (key && !map.has(key)) map.set(key, label);
+      });
+      return sortGradesList([...map.values()]);
+    }
+
+    function getSectionsForGrade(gradeName) {
+      const key = normalizeGradeKey(gradeName);
+      const found = gradeSections.find(g => normalizeGradeKey(g.grade) === key);
+      return found && Array.isArray(found.sections) ? found.sections : [];
+    }
+
+    function buildSectionOptionsHtml(gradeName, currentSection) {
+      const secs = [...getSectionsForGrade(gradeName)];
+      const cur = (currentSection || '').trim();
+      if (cur && !secs.some(x => x.toLowerCase() === cur.toLowerCase())) {
+        secs.unshift(cur);
+      }
+      if (!secs.length) {
+        return `<option value="">-- No Section --</option>`;
+      }
+      return secs.map(sec => {
+        const escSec = sec.replace(/"/g, '&quot;');
+        const selected = cur ? (sec.toLowerCase() === cur.toLowerCase()) : false;
+        return `<option value="${escSec}" ${selected ? 'selected' : ''}>${sec}</option>`;
+      }).join('');
+    }
+
+    function syncSectionSelect(levelSelectId, sectionSelectId) {
+      const lvlEl = document.getElementById(levelSelectId);
+      const secEl = document.getElementById(sectionSelectId);
+      if (!lvlEl || !secEl) return;
+      const secs = getSectionsForGrade(lvlEl.value);
+      if (!secs.length) {
+        secEl.innerHTML = `<option value="">-- No Section --</option>`;
+        return;
+      }
+      secEl.innerHTML = secs.map((sec, i) => {
+        const escSec = sec.replace(/"/g, '&quot;');
+        return `<option value="${escSec}" ${i === 0 ? 'selected' : ''}>${sec}</option>`;
+      }).join('');
+    }
+
     function renderBiodata() {
       const canEdit = currentRole === 'admin' || currentRole === 'vice_admin' || currentRole === 'teacher' || currentRole === 'cashier';
       const canManageRoster = currentRole === 'admin' || currentRole === 'vice_admin';
-      const allGrades = [...new Set([
-        ...gradeSections.map(g => g.grade),
-        ...students.map(s => s.level)
-      ])].filter(Boolean).sort();
+      const allGrades = getUniqueGrades();
+      const configuredGrades = sortGradesList(gradeSections.map(g => g.grade).filter(Boolean));
+      const addFormGrades = configuredGrades.length ? configuredGrades : allGrades;
+      const defaultAddGrade = (bioGradeFilter !== 'ALL' && addFormGrades.some(g => normalizeGradeKey(g) === normalizeGradeKey(bioGradeFilter)))
+        ? addFormGrades.find(g => normalizeGradeKey(g) === normalizeGradeKey(bioGradeFilter))
+        : (addFormGrades[0] || '');
 
       const q = bioSearchQuery.trim().toLowerCase();
       const filteredStudents = students
         .map((s, idx) => ({ s, idx }))
         .filter(({ s }) => {
-          if (bioGradeFilter !== 'ALL' && s.level !== bioGradeFilter) return false;
+          if (bioGradeFilter !== 'ALL' && normalizeGradeKey(s.level) !== normalizeGradeKey(bioGradeFilter)) return false;
           if (!q) return true;
           return (s.name || '').toLowerCase().includes(q)
             || (s.lrn || '').toLowerCase().includes(q)
@@ -1237,7 +1380,10 @@
               <input type="text" value="${bioSearchQuery.replace(/"/g, '&quot;')}" placeholder="Search name / LRN..." style="width:165px;" oninput="bioSearchQuery=this.value; render();" />
               <select onchange="bioGradeFilter=this.value; render();">
                 <option value="ALL" ${bioGradeFilter==='ALL'?'selected':''}>All Grades (${students.length})</option>
-                ${allGrades.map(g => `<option value="${g}" ${bioGradeFilter===g?'selected':''}>${g}</option>`).join('')}
+                ${allGrades.map(g => {
+                  const cnt = students.filter(s => normalizeGradeKey(s.level) === normalizeGradeKey(g)).length;
+                  return `<option value="${g.replace(/"/g, '&quot;')}" ${normalizeGradeKey(bioGradeFilter)===normalizeGradeKey(g)?'selected':''}>${g} (${cnt})</option>`;
+                }).join('')}
               </select>
             </div>
           </div>
@@ -1262,8 +1408,17 @@
             <div class="form-row" style="background:#f8fafc; padding:12px; border-radius:8px; border:1px solid var(--border); flex-wrap:wrap;">
               <input type="text" id="bioLrn" placeholder="LRN" style="width:120px;" />
               <input type="text" id="bioName" placeholder="Full Name" style="width:150px;" />
-              <input type="text" id="bioLevel" placeholder="Level (e.g. Grade 7)" style="width:130px;" />
-              <input type="text" id="bioSection" placeholder="Section" style="width:95px;" />
+              ${addFormGrades.length ? `
+                <select id="bioLevel" onchange="syncSectionSelect('bioLevel', 'bioSection')" style="min-width:130px;" title="Grade Level (from Settings)">
+                  ${addFormGrades.map(g => `<option value="${g.replace(/"/g, '&quot;')}" ${g===defaultAddGrade?'selected':''}>${g}</option>`).join('')}
+                </select>
+                <select id="bioSection" style="min-width:110px;" title="Section (from Settings)">
+                  ${buildSectionOptionsHtml(defaultAddGrade, '')}
+                </select>
+              ` : `
+                <input type="text" id="bioLevel" placeholder="Level (e.g. Grade 7)" style="width:130px;" />
+                <input type="text" id="bioSection" placeholder="Section" style="width:95px;" />
+              `}
               <input type="text" id="bioGuardian" placeholder="Parent / Guardian" style="width:140px;" />
               <input type="text" id="bioPhone" placeholder="Parent Contact (Login ID)" style="width:170px;" />
               <input type="email" id="bioEmail" placeholder="Parent Email" style="width:165px;" />
@@ -1302,12 +1457,16 @@
                     </td>
                     <td>
                       ${canManageRoster
-                        ? `<input type="text" value="${(s.level || '').replace(/"/g, '&quot;')}" style="width:105px;" onchange="updateStudentField(${idx}, 'level', this.value)" />`
+                        ? `<select style="min-width:110px;" onchange="updateStudentGrade(${idx}, this.value)">
+                            ${allGrades.map(g => `<option value="${g.replace(/"/g, '&quot;')}" ${normalizeGradeKey(g)===normalizeGradeKey(s.level)?'selected':''}>${g}</option>`).join('')}
+                           </select>`
                         : s.level}
                     </td>
                     <td>
                       ${canManageRoster
-                        ? `<input type="text" value="${(s.section || '').replace(/"/g, '&quot;')}" style="width:90px;" onchange="updateStudentField(${idx}, 'section', this.value)" />`
+                        ? `<select style="min-width:100px;" onchange="updateStudentField(${idx}, 'section', this.value)">
+                            ${buildSectionOptionsHtml(s.level, s.section)}
+                           </select>`
                         : s.section}
                     </td>
                     <td><input type="text" value="${(s.guardian || '').replace(/"/g, '&quot;')}" style="width:130px;" onchange="updateStudentParentInfo(${idx}, 'guardian', this.value)" /></td>
@@ -1333,15 +1492,28 @@
       const gName = (grade || '').trim();
       const sName = (section || '').trim();
       if (!gName || !sName) return;
-      const existing = gradeSections.find(g => g.grade.toLowerCase() === gName.toLowerCase());
+      const gKey = normalizeGradeKey(gName);
+      const existing = gradeSections.find(g => normalizeGradeKey(g.grade) === gKey);
       if (existing) {
-        if (!existing.sections.includes(sName)) existing.sections.push(sName);
+        if (!existing.sections.some(x => x.toLowerCase() === sName.toLowerCase())) existing.sections.push(sName);
       } else {
         gradeSections.push({ grade: gName, sections: [sName] });
-        if (!parentAccessByGrade.some(p => p.grade.toLowerCase() === gName.toLowerCase())) {
+        if (!parentAccessByGrade.some(p => normalizeGradeKey(p.grade) === gKey)) {
           parentAccessByGrade.push({ grade: gName, calendar: true, grades: true, bills: true });
         }
       }
+    }
+
+    function updateStudentGrade(idx, newLevel) {
+      const s = students[idx];
+      if (!s) return;
+      s.level = (newLevel || '').trim();
+      const secs = getSectionsForGrade(s.level);
+      if (secs.length && !secs.some(x => x.toLowerCase() === (s.section || '').toLowerCase())) {
+        s.section = secs[0];
+      }
+      ensureGradeSectionExists(s.level, s.section);
+      render();
     }
 
     function updateStudentField(idx, field, val) {
@@ -1706,15 +1878,14 @@
         `;
       }
 
-      const allGrades = [...new Set([
-        ...gradeSections.map(g => g.grade),
-        ...students.map(s => s.level)
-      ])].filter(Boolean).sort();
+      const allGrades = getUniqueGrades();
 
-      const gradesToShow = parentGradeFilter === 'ALL' ? allGrades : allGrades.filter(g => g === parentGradeFilter);
+      const gradesToShow = parentGradeFilter === 'ALL'
+        ? allGrades
+        : allGrades.filter(g => normalizeGradeKey(g) === normalizeGradeKey(parentGradeFilter));
 
       const gradeBlocks = gradesToShow.map(grade => {
-        const gradeStudents = students.filter(s => s.level === grade);
+        const gradeStudents = students.filter(s => normalizeGradeKey(s.level) === normalizeGradeKey(grade));
         const rows = buildParentRows(gradeStudents);
         return renderParentTable(grade, rows, `Student(s) in ${grade}`);
       }).join('');
@@ -2174,11 +2345,15 @@
           </div>
           <div>
             <label style="font-size:0.82rem; font-weight:600;">Grade Level</label>
-            <input type="text" id="editStuLevel" value="${esc(s.level)}" style="width:100%; margin-top:4px;" />
+            <select id="editStuLevel" onchange="syncSectionSelect('editStuLevel', 'editStuSection')" style="width:100%; margin-top:4px;">
+              ${getUniqueGrades().map(g => `<option value="${esc(g)}" ${normalizeGradeKey(g)===normalizeGradeKey(s.level)?'selected':''}>${g}</option>`).join('')}
+            </select>
           </div>
           <div>
             <label style="font-size:0.82rem; font-weight:600;">Section</label>
-            <input type="text" id="editStuSection" value="${esc(s.section)}" style="width:100%; margin-top:4px;" />
+            <select id="editStuSection" style="width:100%; margin-top:4px;">
+              ${buildSectionOptionsHtml(s.level, s.section)}
+            </select>
           </div>
           <div>
             <label style="font-size:0.82rem; font-weight:600;">Parent / Guardian</label>
@@ -3075,13 +3250,17 @@
       const grade = document.getElementById('newGradeInput').value.trim();
       const section = document.getElementById('newSectionInput').value.trim();
       if (!grade || !section) return alert('Please enter both Grade Level and Section Name.');
-      const existing = gradeSections.find(g => g.grade.toLowerCase() === grade.toLowerCase());
+      const gKey = normalizeGradeKey(grade);
+      const existing = gradeSections.find(g => normalizeGradeKey(g.grade) === gKey);
       if (existing) {
-        if (!existing.sections.includes(section)) existing.sections.push(section);
+        if (!existing.sections.some(x => x.toLowerCase() === section.toLowerCase())) existing.sections.push(section);
       } else {
         gradeSections.push({ grade, sections: [section] });
-        parentAccessByGrade.push({ grade, calendar: true, grades: true, bills: true });
+        if (!parentAccessByGrade.some(p => normalizeGradeKey(p.grade) === gKey)) {
+          parentAccessByGrade.push({ grade, calendar: true, grades: true, bills: true });
+        }
       }
+      dedupeGradeSections();
       render();
     }
 
@@ -3178,6 +3357,7 @@
         replaceArr(gradeSections, data.gradeSections);
         replaceArr(parentAccessByGrade, data.parentAccessByGrade);
         replaceObj(classTeacherAssignments, data.classTeacherAssignments);
+        dedupeGradeSections();
 
         schoolYears = [DEFAULT_SCHOOL_YEAR];
         activeSchoolYear = DEFAULT_SCHOOL_YEAR;
