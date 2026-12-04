@@ -2799,6 +2799,13 @@
       render();
     }
 
+    function setStaffRoleTitle(staffId, titleVal) {
+      const st = staffBiodata.find(item => item.id === staffId);
+      if (!st) return;
+      st.roleTitle = (titleVal || '').trim();
+      scheduleSave();
+    }
+
     function renderAccess() {
       const classOptions = getAllClassOptions();
       const canManageCoAdmins = isAuthenticated && currentRole === 'admin';
@@ -2902,6 +2909,7 @@
                 <tr>
                   <th>Name</th>
                   <th>Role</th>
+                  <th>Duty / Title</th>
                   <th>Assigned Class</th>
                   <th>Calendar</th>
                   <th>Attendance</th>
@@ -2915,7 +2923,10 @@
               <tbody>
                 ${filteredNonCoAdminStaff.length ? filteredNonCoAdminStaff.map(st => {
                   const perms = getStaffPermissions(st);
-                  const assignedCls = st.assignedClass || findTeacherAssignedClass(st.name) || classOptions[0] || '';
+                  const settingsCls = findTeacherAssignedClass(st.name);
+                  const assignedCls = st.assignedClass || settingsCls || classOptions[0] || '';
+                  const autoTitle = (st.role === 'Teacher' && settingsCls) ? `${settingsCls} Adviser` : '';
+                  const displayTitle = (st.roleTitle !== undefined && st.roleTitle !== '') ? st.roleTitle : autoTitle;
                   return `
                   <tr>
                     <td>
@@ -2923,6 +2934,13 @@
                       ${st.contact ? `<div style="font-size:11px; color:var(--muted);">${st.contact}</div>` : ''}
                     </td>
                     <td><span class="badge ${st.role==='Teacher'?'badge-blue':'badge-green'}">${st.role === 'Teacher' ? 'Teacher' : 'Staff'}</span></td>
+                    <td>
+                      <input type="text"
+                        value="${escapeHtml(displayTitle)}"
+                        placeholder="${st.role === 'Teacher' ? 'e.g. Grade 1 Adviser' : 'e.g. Cashier, Vice Principal'}"
+                        onchange="setStaffRoleTitle(${st.id}, this.value)"
+                        style="width:150px; padding:4px 8px; font-size:12px; border:1px solid var(--border); border-radius:6px;" />
+                    </td>
                     <td>
                       ${st.role === 'Teacher' ? `
                         <select onchange="setStaffAssignedClass(${st.id}, this.value)">
@@ -2934,7 +2952,7 @@
                       <td><input type="checkbox" ${perms[k]?'checked':''} onchange="setStaffPermission(${st.id}, '${k}', this.checked)" /></td>
                     `).join('')}
                   </tr>`;
-                }).join('') : `<tr><td colspan="10" style="text-align:center; color:var(--muted);">No ${accessStaffFilter === 'All' ? 'teachers or staff' : accessStaffFilter.toLowerCase()} found outside Co-Admin accounts.</td></tr>`}
+                }).join('') : `<tr><td colspan="11" style="text-align:center; color:var(--muted);">No ${accessStaffFilter === 'All' ? 'teachers or staff' : accessStaffFilter.toLowerCase()} found outside Co-Admin accounts.</td></tr>`}
               </tbody>
             </table>
           </div>
